@@ -450,6 +450,8 @@
                 <button @click="shareOnLine(activeLive, 'live_detail')" aria-label="LINEで共有"
                   class="w-14 shrink-0 bg-[#06C755] text-white rounded-2xl shadow-lg flex items-center justify-center active:scale-95">
                   <i class="fab fa-line text-2xl"></i></button>
+                <button @click="openXPost(activeLive)" aria-label="Xに投稿"
+                  class="w-14 shrink-0 bg-black text-white rounded-2xl shadow-lg flex items-center justify-center active:scale-95 text-2xl font-black">𝕏</button>
                 <button @click="saveActiveLive" :disabled="saving || (!liveDirty && !!activeLive.ID)"
                   class="flex-grow font-black py-3.5 rounded-2xl shadow-lg transition active:scale-95"
                   :class="liveDirty || !activeLive.ID ? 'bg-teal-600 text-white' : 'bg-gray-200 text-gray-500'">
@@ -1330,6 +1332,37 @@
               class="w-full mt-4 bg-indigo-600 text-white font-bold tracking-widest py-3 hover:bg-indigo-700 disabled:bg-gray-300 rounded-xl shadow-lg active:scale-95 transition">
               <i class="fas fa-save mr-2"></i> {{ saving ? '保存中...' : '保存' }}
             </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- X 投稿モーダル -->
+      <div v-if="xOpen"
+        class="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4 backdrop-blur-sm">
+        <div class="bg-white w-full max-w-sm rounded-2xl shadow-2xl p-5 relative max-h-[90vh] overflow-y-auto">
+          <button @click="xOpen = false" class="absolute top-4 right-4 text-gray-400 p-1">
+            <i class="fas fa-times text-xl"></i></button>
+          <h2 class="font-bold text-gray-800 mb-3 text-lg border-b pb-2">𝕏 に投稿</h2>
+          <div class="space-y-3">
+            <textarea v-model="xText"
+              class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-sm h-72 leading-relaxed"></textarea>
+            <div class="flex justify-between items-center text-xs">
+              <span class="text-gray-400">ここで直してから開けます</span>
+              <span class="font-mono font-bold" :class="xCount > 280 ? 'text-red-500' : 'text-gray-500'">{{ xCount }} / 280</span>
+            </div>
+            <a :href="xIntentUrl" target="_blank" rel="noopener"
+              class="block w-full bg-black text-white text-center font-bold py-3 rounded-xl shadow">𝕏 の投稿画面を開く</a>
+            <button @click="copyText(xText)" class="w-full bg-gray-100 text-gray-700 font-bold py-2.5 rounded-xl">文をコピー</button>
+            <button @click="xTplOpen = !xTplOpen" class="text-xs text-gray-500 underline">テンプレを直す</button>
+            <div v-if="xTplOpen" class="space-y-2">
+              <textarea v-model="xTpl" @input="xRefill"
+                class="w-full bg-gray-50 border border-gray-300 rounded-lg px-3 py-2 text-xs h-40 font-mono"></textarea>
+              <p class="text-[11px] text-gray-500 leading-snug">{日付} {会場} {タイトル} {持ち時間} {セトリ} {次回} にライブの中身が入ります。中身がなくて文字も残らない行は消えます。</p>
+              <div class="flex gap-2">
+                <button @click="xSaveTpl" class="flex-1 bg-gray-800 text-white text-xs font-bold py-2 rounded-lg">この端末に保存</button>
+                <button @click="xResetTpl" class="flex-1 bg-gray-100 text-gray-700 text-xs font-bold py-2 rounded-lg">最初に戻す</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -2534,8 +2567,10 @@
           if (st && st.仮) {
             // 仮 → 本登録: いつもの場所と正規メンバーを入れておく
             const last = [...db.value.studios].sort((a, b) => String(b.日にち).localeCompare(String(a.日にち)))[0];
+            // 駐車場の番号は毎回変わるので写さない
+            const note = (last?.備考 || '').replace(/駐車場\s*[\[［]?\s*(?:駐車場)?\s*[A-Za-zＡ-Ｚａ-ｚ]?\s*[-－ー]?\s*[0-9０-９]+\s*[\]］]?/g, '駐車場');
             editStudio.value = { ID: '', holdId: st.holdId, 日にち: st.日にち, 開始時間: st.開始時間, 終了時間: st.終了時間, 場所: last?.場所 || '',
-              参加メンバー: db.value.members.filter(m => m.区分 !== 'サポート').map(m => m.ID), 備考: last?.備考 || '', 動画URL: '' };
+              参加メンバー: db.value.members.filter(m => m.区分 !== 'サポート').map(m => m.ID), 備考: note, 動画URL: '' };
           } else if (st) editStudio.value = { ...st };
           else editStudio.value = { ID: '', 日にち: new Date().toISOString().slice(0, 10), 開始時間: '', 終了時間: '', 場所: '', 参加メンバー: [], 備考: '', 動画URL: '' };
           if (!editStudio.value.参加メンバー) editStudio.value.参加メンバー = [];
@@ -3249,6 +3284,48 @@
           const shareUrl = "https://line.me/R/msg/text/?" + encodeURIComponent(text);
           window.open(shareUrl, '_blank');
         };
+        // X 投稿: 日時・会場・セトリなどをテンプレに差し込む
+        const XTPL_KEY = 'bandhubXTemplate';
+        const XTPL_DEFAULT = '本日は{会場}ありがとうございました🔥🔥\n\n{日付}\n{会場}\n{タイトル}\n\n🔽セットリスト{持ち時間}\n{セトリ}\n\n{次回}';
+        const loadXTpl = () => { try { return localStorage.getItem(XTPL_KEY) || XTPL_DEFAULT; } catch (e) { return XTPL_DEFAULT; } };
+        const xOpen = ref(false), xText = ref(''), xTpl = ref(XTPL_DEFAULT), xTplOpen = ref(false), xLive = ref(null);
+        const xFill = (tpl, l) => {
+          const jp = (ds, withYear) => { const d = new Date(ds + 'T00:00:00'); return isNaN(d) ? '' : `${withYear ? d.getFullYear() + '年' : ''}${d.getMonth() + 1}月${d.getDate()}日${withYear ? `(${'日月火水木金土'[d.getDay()]})` : ''}`; };
+          let n = 0;
+          // MC はセトリの区切り(空行)にする
+          const set = db.value.setlists.filter(s => s.ライブID === l.ID).sort((a, b) => Number(a.順番) - Number(b.順番))
+            .map(s => s.曲ID === '__MC__' ? '' : `${++n}.${getSongName(s.曲ID)}`).join('\n').replace(/^\n+|\n+$/g, '').replace(/\n{2,}/g, '\n\n');
+          const next = db.value.lives.filter(x => x.ID !== l.ID && x.ステータス !== '中止' && String(x.日にち || '') > String(l.日にち || ''))
+            .sort((a, b) => String(a.日にち).localeCompare(String(b.日にち)))[0];
+          const vals = {
+            日付: jp(l.日にち, true), 会場: l.ライブ場所 || '', タイトル: l.ライブタイトル || '',
+            持ち時間: l['制限時間(分)'] ? `(${l['制限時間(分)']}分)` : '', セトリ: set,
+            次回: next ? `次回${jp(next.日にち, false)}${next.ライブ場所 || ''}です！！` : ''
+          };
+          return tpl.split('\n').flatMap(line => {
+            const filled = line.replace(/\{(.+?)\}/g, (m, k) => k in vals ? vals[k] : m);
+            return /\{.+?\}/.test(line) && !filled.trim() ? [] : [filled];
+          }).join('\n').replace(/\n{3,}/g, '\n\n').trim();
+        };
+        // X の数え方: 半角相当は1、日本語や絵文字は2、URL は23
+        const xCount = computed(() => {
+          let c = 0;
+          for (const ch of xText.value.replace(/https?:\/\/\S+/g, 'x'.repeat(23))) {
+            const p = ch.codePointAt(0);
+            if (p === 0xFE0F) continue;
+            c += (p <= 0x10FF || (p >= 0x2000 && p <= 0x200D) || (p >= 0x2010 && p <= 0x201F) || (p >= 0x2032 && p <= 0x2037)) ? 1 : 2;
+          }
+          return c;
+        });
+        const xIntentUrl = computed(() => 'https://x.com/intent/post?text=' + encodeURIComponent(xText.value));
+        const openXPost = (l) => {
+          if (!l) return;
+          xLive.value = l; xTpl.value = loadXTpl(); xTplOpen.value = false;
+          xText.value = xFill(xTpl.value, l); xOpen.value = true;
+        };
+        const xRefill = () => { if (xLive.value) xText.value = xFill(xTpl.value, xLive.value); };
+        const xSaveTpl = () => { try { localStorage.setItem(XTPL_KEY, xTpl.value); showToast('テンプレをこの端末に保存しました'); } catch (e) { showToast('この端末には保存できませんでした'); } };
+        const xResetTpl = () => { xTpl.value = XTPL_DEFAULT; try { localStorage.removeItem(XTPL_KEY); } catch (e) { } xRefill(); };
         const openSnsModal = (sns) => {
           if (sns) editSns.value = { ...sns };
           else editSns.value = { ID: '', サービス名: '', ログインID: '', パスワード: '', 備考: '' };
@@ -3288,6 +3365,7 @@
           savePlot, resetToMaster, exportPdf, getLiveName,
           editKnowledge, saveKnowledge, removeKnowledge, aiOpen, aiInput, aiLoading, aiMessages, aiScroll, aiChips, sendAi, applyProposal, describeChange, adminTab, showSnsModal, editSns, showPasswords, togglePwd, copyText, openSnsModal, saveSns,
           newMember, addMember, removeMember, shareOnLine,
+          xOpen, xText, xTpl, xTplOpen, xCount, xIntentUrl, openXPost, xRefill, xSaveTpl, xResetTpl,
           fpPages, fpLoading, fpActive, fpEditing, fpDraft, fpOpen, fpNew, fpEdit, fpCancel, fpBack, fpSave, fpDelete, fpRender, fpBodyClick, fpPreview, fpWhen,
           fpPicker, fpCustomTemplates, FP_BUILTIN, fpFromTemplate, fpSaveAsTemplate, fpDeleteTemplate,
           TOUR_STATES, TOUR_STYLE, TOUR_DOT, tourShows, tourGroups, tourCounts, tourDupes, tourLiveOf, tourCycle, tourToggleAct,
