@@ -117,7 +117,7 @@
             <div class="flex gap-2 mt-2">
               <button @click.stop="goToSetlist(nextLive)" class="flex-1 bg-white text-teal-700 font-black text-sm py-2.5 rounded-xl active:scale-95">
                 <i class="fas fa-list-ol mr-1"></i>{{ setlistCount(nextLive.ID) ? `セトリ(${setlistCount(nextLive.ID)}曲)` : 'セトリを作る' }}</button>
-              <button @click.stop="shareOnLine(nextLive, 'live_detail')" aria-label="LINEで共有" class="w-12 bg-[#06C755] rounded-xl active:scale-95"><i class="fab fa-line text-2xl"></i></button>
+              <button @click.stop="shareOnLine(nextLive, 'live_detail')" aria-label="LINEでメンバー共有" class="w-16 bg-[#06C755] text-white rounded-xl active:scale-95 flex flex-col items-center justify-center gap-0.5"><i class="fab fa-line text-xl leading-none"></i><span class="text-[9px] font-bold leading-none whitespace-nowrap">メンバー共有</span></button>
             </div>
           </div>
           <div v-else-if="!studioFirst" class="bg-white rounded-3xl border border-dashed border-gray-300 p-5 text-center">
@@ -447,9 +447,10 @@
 
               <!-- 保存バー -->
               <div class="fixed inset-x-0 bottom-[72px] max-w-md mx-auto px-4 z-20 flex gap-2">
-                <button @click="shareOnLine(activeLive, 'live_detail')" aria-label="LINEで共有"
-                  class="w-14 shrink-0 bg-[#06C755] text-white rounded-2xl shadow-lg flex items-center justify-center active:scale-95">
-                  <i class="fab fa-line text-2xl"></i></button>
+                <button @click="shareOnLine(activeLive, 'live_detail')" aria-label="LINEでメンバー共有"
+                  class="w-16 shrink-0 bg-[#06C755] text-white rounded-2xl shadow-lg flex flex-col items-center justify-center gap-0.5 active:scale-95">
+                  <i class="fab fa-line text-xl leading-none"></i>
+                  <span class="text-[9px] font-bold leading-none whitespace-nowrap">メンバー共有</span></button>
                 <button @click="openXPost(activeLive)" aria-label="Xでセトリ共有"
                   class="w-16 shrink-0 bg-black text-white rounded-2xl shadow-lg flex flex-col items-center justify-center gap-0.5 active:scale-95">
                   <span class="text-xl font-black leading-none">𝕏</span>
