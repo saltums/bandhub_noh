@@ -219,8 +219,22 @@
               </button>
               <div v-if="matOpen[f.key]" class="border-t border-gray-100">
                 <div v-for="g in f.groups" :key="g.path">
-                  <p v-if="g.path" class="px-3 pt-2 pb-1 text-[11px] font-black text-gray-500 bg-gray-50"><i class="far fa-folder mr-1"></i>{{ g.path }}</p>
-                  <div v-for="file in g.files" :key="file.ID" class="flex items-center gap-2 px-3 py-2 border-b border-gray-50 last:border-b-0">
+                  <button v-if="g.path" @click="matToggleGroup(f.key, g)" class="w-full flex items-center gap-1.5 px-3 py-2 text-[12px] font-black text-gray-600 bg-gray-50 border-b border-gray-100 text-left">
+                    <i class="far" :class="groupOpen(f.key, g) ? 'fa-folder-open' : 'fa-folder'"></i>
+                    <span class="truncate">{{ g.path }}</span>
+                    <span v-if="g.date" class="shrink-0 text-[10px] font-bold text-gray-400">{{ fmtDateJaShort(g.date) }}</span>
+                    <span class="ml-auto shrink-0 text-[10px] font-bold text-gray-400">
+                      {{ g.images ? `📷${g.images}枚` : '' }}{{ g.images && g.otherFiles.length ? ' ・ ' : '' }}{{ g.otherFiles.length ? `${g.otherFiles.length}件` : '' }}</span>
+                    <i class="fas text-[10px] text-gray-300" :class="groupOpen(f.key, g) ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
+                  </button>
+                  <template v-if="groupOpen(f.key, g)">
+                  <div v-if="g.imageFiles.length" class="grid grid-cols-4 gap-0.5 p-0.5 bg-white">
+                    <button v-for="(file, i) in g.imageFiles" :key="file.ID" @click="openLightbox(g.imageFiles, i)" class="relative aspect-square bg-gray-100 overflow-hidden">
+                      <img v-if="thumbUrl(file)" :src="thumbUrl(file, 240)" loading="lazy" alt="" class="relative z-10 w-full h-full object-cover" @error="$event.target.style.display = 'none'">
+                      <i class="fas fa-image text-gray-300 absolute inset-0 m-auto w-4 h-4"></i>
+                    </button>
+                  </div>
+                  <div v-for="file in g.otherFiles" :key="file.ID" class="flex items-center gap-2 px-3 py-2 border-b border-gray-50 last:border-b-0">
                     <button @click="openMatFile(file)" class="w-8 h-8 shrink-0 rounded-full flex items-center justify-center"
                       :class="file.種類 === 'audio' ? (playing && playing.ID === file.ID ? 'bg-sky-600 text-white' : 'bg-sky-50 text-sky-600') : 'bg-gray-50 text-gray-500'">
                       <i class="fas" :class="fileIcon(file, playing && playing.ID === file.ID)"></i></button>
@@ -233,6 +247,7 @@
                       :class="file.曲ID ? 'bg-indigo-50 border-indigo-200 text-indigo-700' : 'bg-white border-dashed border-gray-300 text-gray-400'">
                       <i class="fas fa-music mr-0.5"></i>{{ file.曲ID ? songName(file.曲ID) : '曲' }}</button>
                   </div>
+                  </template>
                 </div>
                 <p v-if="!f.count" class="text-xs text-gray-400 text-center py-3">{{ matQuery || matFilter ? '当てはまる資料はありません' : 'まだ資料がありません' }}</p>
               </div>
@@ -1388,6 +1403,21 @@
             <button v-if="manualFile.ID" @click="removeManualFile(manualFile)" class="px-3 py-2.5 rounded-xl bg-rose-50 text-rose-600 text-sm font-bold"><i class="fas fa-trash"></i></button>
             <button @click="saveManualFile()" :disabled="!manualFile.ファイル名 || !manualFile.URL" class="flex-1 bg-sky-600 text-white font-bold py-2.5 rounded-xl disabled:bg-gray-300">保存</button>
           </div>
+        </div>
+      </div>
+
+      <!-- 写真を大きく見る -->
+      <div v-if="lightbox" class="fixed inset-0 z-[60] bg-black flex flex-col" @touchstart.passive="lbTouchStart" @touchend.passive="lbTouchEnd">
+        <div class="flex items-center gap-2 px-3 py-2 text-white">
+          <span class="text-xs font-bold tabular-nums">{{ lightbox.i + 1 }} / {{ lightbox.files.length }}</span>
+          <span class="flex-grow min-w-0 text-[11px] text-gray-400 truncate">{{ lightbox.files[lightbox.i].ファイル名 }}</span>
+          <button @click="openMatFile(lightbox.files[lightbox.i])" class="text-xs font-bold bg-white/15 rounded-full px-3 py-1.5"><i class="fas fa-download mr-1"></i>元の画像</button>
+          <button @click="lightbox = null" aria-label="閉じる" class="w-9 h-9 text-xl"><i class="fas fa-times"></i></button>
+        </div>
+        <div class="flex-grow relative flex items-center justify-center overflow-hidden">
+          <img :key="lightbox.files[lightbox.i].ID" :src="thumbUrl(lightbox.files[lightbox.i], 1600)" alt="" class="max-w-full max-h-full object-contain">
+          <button @click="lightboxMove(-1)" aria-label="前へ" class="absolute left-0 inset-y-0 w-14 text-white/70 text-2xl"><i class="fas fa-chevron-left"></i></button>
+          <button @click="lightboxMove(1)" aria-label="次へ" class="absolute right-0 inset-y-0 w-14 text-white/70 text-2xl"><i class="fas fa-chevron-right"></i></button>
         </div>
       </div>
 
@@ -2655,7 +2685,7 @@
         const fileKind = (name) => {
           const ext = String(name || '').split('.').pop().toLowerCase();
           if (['mp3', 'wav', 'm4a', 'aac', 'aif', 'aiff', 'flac', 'ogg'].includes(ext)) return 'audio';
-          if (['mp4', 'mov', 'm4v', 'webm', 'avi'].includes(ext)) return 'video';
+          if (['mp4', 'mov', 'm4v', 'webm', 'avi', 'mpg', 'mpeg', '3gp', 'mts'].includes(ext)) return 'video';
           if (['jpg', 'jpeg', 'png', 'gif', 'heic', 'webp', 'psd', 'ai', 'tif', 'tiff'].includes(ext)) return 'image';
           if (ext === 'pdf') return 'pdf';
           if (['txt', 'doc', 'docx', 'md', 'rtf', 'pages', 'xls', 'xlsx', 'csv'].includes(ext)) return 'text';
@@ -2682,6 +2712,23 @@
         const matSyncing = ref(false); const matError = ref(''); const matLastSync = ref('');
         const pcloudLink = ref(''); const pcloudLinkInput = ref('');
         const matToggle = (key) => { matOpen.value = { ...matOpen.value, [key]: !matOpen.value[key] }; };
+        // フォルダの中のフォルダ: 12件までは開いておく。多いもの(写真など)はたたんでおく。探しているときは全部開く
+        const matGroupOpen = ref({});
+        const groupOpen = (fkey, g) => { const k = fkey + '|' + g.path; return k in matGroupOpen.value ? matGroupOpen.value[k] : (!g.path || g.files.length <= 12 || !!matQuery.value.trim()); };
+        const matToggleGroup = (fkey, g) => { matGroupOpen.value = { ...matGroupOpen.value, [fkey + '|' + g.path]: !groupOpen(fkey, g) }; };
+        const fmtDateJaShort = (ds) => { const m = String(ds || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[1]}/${+m[2]}/${+m[3]}` : ''; };
+        // 写真: pCloudの縮小画像を使う
+        const thumbUrl = (file, size = 240) => {
+          const link = parsePcloudLink(file.URL || pcloudLink.value);
+          if (!link || !file.pcloud_id) return '';
+          return `${link.api}/getpubthumb?` + new URLSearchParams({ code: link.code, fileid: file.pcloud_id, size: `${size}x${size}`, crop: size <= 400 ? 1 : 0, type: 'auto' });
+        };
+        const lightbox = ref(null);
+        const openLightbox = (files, i) => { lightbox.value = { files, i }; };
+        const lightboxMove = (d) => { const lb = lightbox.value; if (!lb) return; lb.i = (lb.i + d + lb.files.length) % lb.files.length; };
+        let lbTouchX = null;
+        const lbTouchStart = (e) => { lbTouchX = e.touches[0].clientX; };
+        const lbTouchEnd = (e) => { if (lbTouchX == null) return; const dx = e.changedTouches[0].clientX - lbTouchX; lbTouchX = null; if (Math.abs(dx) > 40) lightboxMove(dx < 0 ? 1 : -1); };
         const matOpenInbox = () => { const ib = BAND.folders.find(f => f.inbox); matOpen.value = { [ib.no]: true }; matFilter.value = ''; currentPage.value = 'materials'; };
         const matFolders = computed(() => {
           const q = matQuery.value.trim().toLowerCase();
@@ -2692,7 +2739,10 @@
             const byPath = new Map();
             files.sort((a, b) => String(a.パス || '').localeCompare(String(b.パス || ''), 'ja') || fileDate(b).localeCompare(fileDate(a)) || String(a.ファイル名).localeCompare(String(b.ファイル名), 'ja'))
               .forEach(f => { const k = f.パス || ''; if (!byPath.has(k)) byPath.set(k, []); byPath.get(k).push(f); });
-            return { ...meta, key: meta.no, count: files.length, groups: [...byPath.entries()].map(([path, fs]) => ({ path, files: fs })) };
+            return { ...meta, key: meta.no, count: files.length, groups: [...byPath.entries()].map(([path, fs]) => {
+              const imageFiles = fs.filter(x => x.種類 === 'image' && x.自動).sort((a, b) => String(a.ファイル名).localeCompare(String(b.ファイル名), 'ja', { numeric: true }));
+              return { path, files: fs, imageFiles, otherFiles: fs.filter(x => !imageFiles.includes(x)), images: imageFiles.length, date: dateFromParts('', String(path).split(' / ')) };
+            }) };
           };
           const out = BAND.folders.map(f => make(f, all.filter(x => (folderOf(x) || {}).no === f.no)));
           const rest = all.filter(x => !folderOf(x));
@@ -2725,12 +2775,17 @@
           }));
           return best;
         };
+        const validYmd = (y, m, d) => +m >= 1 && +m <= 12 && +d >= 1 && +d <= 31 ? `${y}-${m}-${d}` : '';
         const dateFromName = (name) => {
           const n = String(name || '').normalize('NFKC');
-          let m = n.match(/(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})/);
-          if (m) return `${m[1]}-${m[2]}-${m[3]}`;
+          let m = n.match(/(?:^|\D)(20\d{2})[-_.]?(\d{2})[-_.]?(\d{2})(?:\D|$)/);
+          if (m && validYmd(m[1], m[2], m[3])) return validYmd(m[1], m[2], m[3]);
+          // 251012 のような 年2桁+月日 (名前の頭か、区切りの後ろにあるもの)
+          m = n.match(/(?:^|[\s_\-(])(\d{2})(\d{2})(\d{2})(?=$|[\s_\-).])/);
+          if (m && validYmd('20' + m[1], m[2], m[3])) return validYmd('20' + m[1], m[2], m[3]);
           return '';
         };
+        const dateFromParts = (name, dirs) => dateFromName(name) || [...dirs].reverse().map(dateFromName).find(Boolean) || '';
         const ymd = (d) => { const x = new Date(d); return isNaN(x) ? '' : `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
 
         const loadPcloudSettings = async () => {
@@ -2776,7 +2831,7 @@
                 ID: old ? old.ID : (crypto.randomUUID ? crypto.randomUUID() : pid + '-' + Date.now()),
                 pcloud_id: pid, 自動: true, ファイル名: c.name, フォルダ: dirs[0] || '', パス: path,
                 URL: pcloudLink.value, 種類: fileKind(c.name), サイズ: c.size || null,
-                日付: dateFromName(c.name) || ymd(c.modified || c.created),
+                日付: dateFromParts(c.name, dirs.slice(1)) || ymd(c.modified || c.created),
                 曲ID: manual ? (old.曲ID || null) : (matchSong([...dirs, c.name].join(' ')) || (old && old.曲ID) || null),
                 曲を手で設定: manual, ライブID: old ? old.ライブID || null : null, 備考: old ? old.備考 || null : null,
                 更新日時: new Date().toISOString(),
@@ -3812,6 +3867,7 @@
         return {
           BAND, SONG_STATUSES, songStatus, songStatusFilter, songStatusCount, todoLeft, newTodo, addTodo, workingSongs, songsForPicker, songName,
           songFiles, latestDemo, songFileGroups, inboxFiles, fileIcon, fmtSize,
+          matGroupOpen, groupOpen, matToggleGroup, fmtDateJaShort, thumbUrl, lightbox, openLightbox, lightboxMove, lbTouchStart, lbTouchEnd,
           matQuery, matFilter, matOpen, matSettingsOpen, matSyncing, matError, matLastSync, matToggle, matOpenInbox, matFolders,
           pcloudLink, pcloudLinkInput, savePcloudLink, syncPcloud, playing, audioEl, stopPlaying, openMatFile,
           fileSongTarget, fileSongQuery, openFileSongPicker, fileSongCandidates, setFileSong, guessSongName, newSongFromFile,
