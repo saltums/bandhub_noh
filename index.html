@@ -248,7 +248,7 @@
                     <option value="jointrally">JointRally(旧名義)だけ</option>
                   </select>
                   <span class="text-gray-400">{{ sortedLivesDesc.length }}件</span>
-                  <a href="noh-live/index.html" class="ml-auto text-teal-600 font-bold underline">分析ページ →</a>
+                  <a href="noh-live/archive.html" class="ml-auto text-teal-600 font-bold underline">分析ページ →</a>
                 </div>
               </div>
               <div v-for="live in sortedLivesDesc" :key="live.ID" @click="goToLiveDetail(live)"
@@ -2029,7 +2029,7 @@
           { id: 'admin', title: '管理', sub: 'メンバー・SNSログイン(PIN)', icon: 'fas fa-key', color: 'from-fuchsia-500 to-pink-600' },
         ];
         const clickMore = (id) => {
-          if (id === 'analysis') { location.href = 'noh-live/index.html'; return; }
+          if (id === 'analysis') { location.href = 'noh-live/archive.html'; return; }
           clickMenu(id);
         };
 
