@@ -255,8 +255,13 @@
                   <a href="noh-live/archive.html" class="ml-auto text-teal-600 font-bold underline">分析ページ →</a>
                 </div>
               </div>
-              <div v-for="live in sortedLivesDesc" :key="live.ID" @click="goToLiveDetail(live)"
-                class="bg-white rounded-xl shadow border border-gray-200 overflow-hidden active:bg-gray-50 transition cursor-pointer">
+              <p v-if="sortedLivesDesc.length" class="text-[11px] text-gray-400 text-center">カードを<b>左にスライドで削除</b></p>
+              <div v-for="live in sortedLivesDesc" :key="live.ID" class="relative rounded-xl overflow-hidden shadow">
+                <button v-show="swipeOffset(live.ID) < 0" @click="deleteLiveItem(live)" class="absolute inset-y-0 right-0 w-24 bg-red-500 text-white font-black text-sm flex flex-col items-center justify-center">
+                  <i class="fas fa-trash-alt text-lg mb-0.5"></i>削除</button>
+              <div @click="liveTap(live)" @touchstart="swStart($event, live.ID)" @touchmove="swMove($event, live.ID)" @touchend="swEnd(live.ID)"
+                :style="{ transform: `translateX(${swipeOffset(live.ID)}px)`, transition: swDragging === live.ID ? 'none' : 'transform .2s' }"
+                class="relative bg-white rounded-xl border border-gray-200 overflow-hidden active:bg-gray-50 cursor-pointer">
                 <div class="px-4 py-2 text-sm font-bold tracking-wider flex justify-between items-center"
                   :class="live.ステータス === '中止' ? 'bg-gray-400' : live.ステータス === '検討中' ? 'bg-yellow-500' : 'bg-teal-500'" style="color:white">
                   <span><i class="far fa-calendar mr-2"></i>{{ formatDate(live.日にち) }}</span>
@@ -332,6 +337,7 @@
                     </button>
                   </div>
                 </div>
+              </div>
               </div>
               <div v-if="sortedLivesDesc.length === 0" class="text-center py-10 text-gray-400">{{ liveViewMode === 'upcoming' ? '決まっているライブはありません' : '見つかりません' }}</div>
             </div>
@@ -1970,6 +1976,13 @@
             case 'saveLive': return upsert('lives', data);
             case 'saveStudio': return upsert('studios', data);
             case 'deleteStudio': await sb(`studios?ID=eq.${encodeURIComponent(data)}`, { method: 'DELETE' }); return true;
+            case 'deleteLive': {
+              const id = encodeURIComponent(data);
+              await sb(`lives?ID=eq.${id}`, { method: 'DELETE' });
+              // ライブに付いていたデータも片付ける(残っても表示には出ない)
+              await Promise.allSettled(['setlists', 'guests', 'stagePlots', 'files'].map(t => sb(`${t}?${encodeURIComponent('ライブID')}=eq.${id}`, { method: 'DELETE' })));
+              return true;
+            }
             case 'deleteHold': await sb(`studio_holds?ID=eq.${encodeURIComponent(data)}`, { method: 'DELETE' }); return true;
             case 'saveSongVideo': return upsert('songVideos', data);
             case 'saveGuest': return upsert('guests', data);
@@ -2623,6 +2636,21 @@
         };
         let swJustSwiped = false;
         const swipeTap = (st) => { if (swJustSwiped) return; if (swOpen.value) { swOpen.value = ''; return; } openStudioModal(st); };
+        const liveTap = (l) => { if (swJustSwiped) return; if (swOpen.value) { swOpen.value = ''; return; } goToLiveDetail(l); };
+        const deleteLiveItem = async (l) => {
+          const songs = setlistCount(l.ID), guests = db.value.guests.filter(g => g.ライブID === l.ID).length;
+          const extra = [songs && `セトリ${songs}曲`, guests && `ゲスト${guests}件`].filter(Boolean).join('・');
+          const name = [l.ライブ場所, l.ライブタイトル].filter(Boolean).join(' ');
+          if (!confirm(`${formatDate(l.日にち)} ${name}\nこのライブを削除しますか?${extra ? `\n${extra}も一緒に消えます。` : ''}\n元には戻せません。`)) { swOpen.value = ''; return; }
+          try {
+            await callApi('deleteLive', l.ID);
+            db.value.lives = db.value.lives.filter(x => x.ID !== l.ID);
+            db.value.setlists = db.value.setlists.filter(x => x.ライブID !== l.ID);
+            db.value.guests = db.value.guests.filter(x => x.ライブID !== l.ID);
+            swOpen.value = '';
+            showToast(`${formatDate(l.日にち)} のライブを削除しました`);
+          } catch (err) { alert(err.message); }
+        };
         const deleteStudioItem = async (st) => {
           if (!st.仮 && !confirm(`${formatDate(st.日にち)} のスタジオを削除しますか?`)) { swOpen.value = ''; return; }
           try {
@@ -3409,7 +3437,7 @@
           me, showMePicker, setMe, ANSWERS, answerMark, answerStyle, attendanceOf, targetsOf, answerSummary, myAnswer, unansweredLives, answer,
           nextLive, nextStudio, studioFirst, laterItems, daysLabel, fmtDateShort, setlistCount, navTabs, moreTiles, clickMore,
           adminUnlocked, adminPinHash, pinInput, pinFirst, pinError, pinKey, studioView, studioList, holdsHidden,
-          swDragging, swipeOffset, swStart, swMove, swEnd, swipeTap, deleteStudioItem,
+          swDragging, swipeOffset, swStart, swMove, swEnd, swipeTap, deleteStudioItem, liveTap, deleteLiveItem,
           liveViewMode, calendarYear, sortedLivesDesc, formatDate, liveSearch, liveEra, liveYear, liveYears, actsOf, actInput, addAct, removeAct,
           getLivesInMonth, hasLiveMonth, getStudiosInMonth, hasStudioMonth, sortedMonths, uniqueVenues,
           studioYear, studioMonth, changeStudioMonth, getStudiosInExactMonth, uniqueStudioVenues,
