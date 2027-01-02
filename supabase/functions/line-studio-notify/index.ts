@@ -9,6 +9,7 @@
 //    毎日 21:00 (JST) {"days":1}       翌日にスタジオ / ライブ(ステータス=参加) がある時だけ送る
 //    毎日 22:00 (JST) {"mode":"after"}  当日にライブがあった時だけ「お疲れ様」を送る
 //    月曜 21:00 (JST) {"mode":"weekly"} 今週日曜のスタジオが仮押さえ or 未登録なら確認を送る
+//    5分ごと        {"mode":"reminders"} line_reminders の送信時刻を過ぎた未送信分を送る
 //
 // 必要なシークレット: LINE_CHANNEL_ACCESS_TOKEN, LINE_CHANNEL_SECRET (任意: APP_URL)
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -100,9 +101,24 @@ type Studio = {
   ID: string; 日にち: string; 開始時間: string | null; 終了時間: string | null;
   場所: string | null; 参加メンバー: string[] | null; 備考: string | null;
 };
-const studioText = (st: Studio, members: Member[], label: string) => {
+// 場所の比較用: 全角半角・大文字小文字・空白の違いは同じ場所とみなす
+const placeKey = (v: unknown) => s(v).normalize("NFKC").toLowerCase().replace(/[\s・]/g, "");
+// 1つ前のスタジオと場所が違うときだけ、前回の場所を返す
+const changedFrom = async (st: Studio): Promise<string> => {
+  if (!placeKey(st.場所)) return "";
+  const { data, error } = await sb.from("studios").select("ID,日にち,開始時間,場所").lte("日にち", st.日にち)
+    .order("日にち", { ascending: false }).order("開始時間", { ascending: false }).limit(20);
+  if (error) { console.error("changedFrom", error); return ""; } // 比べられなくても通知は送る
+  const at = (x: { 日にち: string; 開始時間: string | null }) => `${x.日にち} ${s(x.開始時間)}`;
+  const prev = (data ?? []).find((x) => x.ID !== st.ID && at(x) < at(st) && placeKey(x.場所));
+  return prev && placeKey(prev.場所) !== placeKey(st.場所) ? s(prev.場所) : "";
+};
+const studioText = async (st: Studio, members: Member[], label: string) => {
+  const from = await changedFrom(st);
   const time = st.開始時間 ? `${st.開始時間}〜${st.終了時間 ?? ""}` : "時間未定";
-  const L = [`🎸 ${label}はスタジオ！`, "", `📅 ${fmtDate(st.日にち)} ${time}`, `📍 ${st.場所 || "場所未定"}`];
+  const L = [`🎸 ${label}はスタジオ！`];
+  if (from) L.push("⚠️ 前回と場所が違います！", `${from} → ${s(st.場所)}`);
+  L.push("", `📅 ${fmtDate(st.日にち)} ${time}`, `📍 ${st.場所 || "場所未定"}`);
   L.push(...memberLines(st.参加メンバー, members));
   const note = s(st.備考);
   if (note) L.push("", `📝 ${note}`);
@@ -190,7 +206,7 @@ const remind = async (date: string, label: string, dry: boolean) => {
   if (e1 || e2) throw new Error(JSON.stringify(e1 || e2));
   const texts: string[] = [];
   for (const lv of (lives ?? []) as Live[]) texts.push(await liveText(lv, members, label, true));
-  for (const st of (studios ?? []) as Studio[]) texts.push(studioText(st, members, label));
+  for (const st of (studios ?? []) as Studio[]) texts.push(await studioText(st, members, label));
   if (!dry) {
     for (const g of groups) for (const t of texts) await push(g.group_id, t);
   }
@@ -251,6 +267,26 @@ const weeklyCheck = async (dateArg: string | undefined, dry: boolean) => {
   const text = [...(holds?.length ? WEEKLY_HOLD : WEEKLY_NONE), ...appLink()].join("\n");
   if (!dry) for (const g of groups) await push(g.group_id, text);
   return { date: sun, status: holds?.length ? "hold" : "none", sent: !dry, texts: [text] };
+};
+
+// ---------- 1回だけのリマインド (pg_cron 5分ごと、送るものがある時だけ呼ばれる) ----------
+// line_reminders に 送信時刻(send_at) と 文面(text) を入れておくと、その時刻に1回だけ送る
+const sendReminders = async (dry: boolean) => {
+  const { data: due, error } = await sb.from("line_reminders").select("id,text")
+    .is("sent_at", null).lte("send_at", new Date().toISOString()).order("send_at");
+  if (error) throw new Error(JSON.stringify(error));
+  if (!due?.length) return { reminders: 0, sent: false, texts: [] };
+  const groups = await getGroups();
+  for (const r of due) {
+    if (!dry) {
+      // 二重送信を防ぐため、先に送信済みにする
+      const { data: claimed } = await sb.from("line_reminders").update({ sent_at: new Date().toISOString() })
+        .eq("id", r.id).is("sent_at", null).select("id");
+      if (!claimed?.length) continue;
+      for (const g of groups) await push(g.group_id, r.text);
+    }
+  }
+  return { reminders: due.length, sent: !dry, texts: due.map((r) => r.text) };
 };
 
 // ---------- メンションで質問 → アプリのAI(band-ai) ----------
@@ -360,7 +396,7 @@ const handleEvent = async (ev: any) => {
     const { data } = await sb.from("studios").select("*").gte("日にち", jstDate(0)).order("日にち").order("開始時間").limit(1);
     if (!data?.length) return reply(ev.replyToken, "決まっているスタジオはありません");
     const st = data[0] as Studio;
-    return reply(ev.replyToken, studioText(st, await getMembers(), dayLabel(st.日にち)));
+    return reply(ev.replyToken, await studioText(st, await getMembers(), dayLabel(st.日にち)));
   }
   if (text === "次のライブ") {
     const lv = await nextLive();
@@ -398,6 +434,7 @@ Deno.serve(async (req) => {
     try {
       if (p.mode === "after") return json(await afterLive(p.date ?? jstDate(0), !!p.dry));
       if (p.mode === "weekly") return json(await weeklyCheck(p.date, !!p.dry));
+      if (p.mode === "reminders") return json(await sendReminders(!!p.dry));
       if (p.mode === "ask") return json({ reply: await askAI(String(p.q ?? "")) }); // 動作確認用(送信しない)
       const days = Number(p.days ?? 1);
       const date = p.date ?? jstDate(days);
